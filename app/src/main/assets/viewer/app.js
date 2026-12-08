@@ -35,6 +35,7 @@ const pdfViewer = new PDFViewer({
 linkService.setViewer(pdfViewer);
 
 let pdfDoc = null;
+let currentName = "";
 let docKey = "";
 let fitMode = true; // true = tự vừa chiều ngang màn hình (kể cả khi xoay)
 
@@ -75,16 +76,17 @@ async function loadDocument(name, nonce) {
     fitMode = true;
     pdfViewer.setDocument(pdfDoc);
     linkService.setDocument(pdfDoc, null);
-    $("title").textContent = name || "PDF";
+    currentName = name || "PDF";
+    $("title").textContent = currentName;
     $("pageCount").textContent = "/ " + pdfDoc.numPages;
     $("pageInput").max = pdfDoc.numPages;
-    $("empty").hidden = true;
+    closeLibrary();
     closeSheet();
     if (!$("searchBar").hidden && $("searchInput").value) setTimeout(() => doFind(""), 300);
   } catch (err) {
     console.error(err);
     toast("Không mở được PDF: " + (err && err.message ? err.message : err));
-    if (!pdfDoc) $("empty").hidden = false;
+    if (!pdfDoc) openLibrary();
   } finally {
     hideLoading();
   }
@@ -233,10 +235,172 @@ $("nightMode").checked = settings.night;
 document.body.classList.toggle("night", settings.night);
 $("nightMode").onchange = () => { settings.night = $("nightMode").checked; store.set("night", settings.night); document.body.classList.toggle("night", settings.night); };
 
-// ---------- Mở file ----------
-const openFile = () => { $("menu").hidden = true; Native ? Native.openFile() : toast("Chỉ hoạt động trong app"); };
-$("btnOpen").onclick = openFile;
-$("btnOpenBig").onclick = openFile;
+// ---------- Thư viện: lịch sử mở + tất cả PDF trong máy ----------
+const lib = { tab: store.get("libTab", "recent"), recent: [], all: null, scanning: false };
+const fold = (t) => (t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
+const fmtSize = (b) => (b == null || b < 0) ? "" : b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB";
+function fmtTime(ms) {
+  if (!ms) return "";
+  const d = new Date(ms), now = new Date();
+  const p2 = (n) => String(n).padStart(2, "0");
+  const hm = p2(d.getHours()) + ":" + p2(d.getMinutes());
+  const day = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (day === 0) return "Hôm nay " + hm;
+  if (day === 1) return "Hôm qua " + hm;
+  return p2(d.getDate()) + "/" + p2(d.getMonth() + 1) + "/" + d.getFullYear();
+}
+function savedPage(name) {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith("page:" + name + ":")) {
+        const total = k.slice(("page:" + name + ":").length);
+        return { page: JSON.parse(localStorage.getItem(k)), total };
+      }
+    }
+  } catch {}
+  return null;
+}
+
+function openLibrary() {
+  $("menu").hidden = true;
+  if (!$("searchBar").hidden) closeSearch();
+  hideBubble(); closeSheet();
+  lib.recent = Native ? JSON.parse(Native.getHistory() || "[]") : store.get("devHistory", []);
+  $("library").hidden = false;
+  document.body.classList.add("libOpen");
+  $("title").textContent = "Thư viện PDF";
+  setTab(lib.tab);
+}
+function closeLibrary() {
+  $("library").hidden = true;
+  document.body.classList.remove("libOpen");
+  $("title").textContent = pdfDoc ? (currentName || "PDF") : "PDF Dịch";
+  $("libSearch").blur();
+}
+
+function setTab(tab) {
+  lib.tab = tab; store.set("libTab", tab);
+  document.querySelectorAll(".libTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
+  if (tab === "all") ensureScan(false);
+  renderLib();
+}
+document.querySelectorAll(".libTabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+function ensureScan(force) {
+  const access = Native ? Native.hasStorageAccess() : true;
+  $("libPerm").hidden = access;
+  if (!access) return;
+  if (lib.scanning || (lib.all && !force)) return;
+  lib.scanning = true;
+  $("libScanning").hidden = false;
+  if (Native) Native.scanPdfs();
+  else setTimeout(() => window.onPdfList(JSON.stringify([{ uri: "x", name: "test.pdf", folder: "Download", size: 4096, time: Date.now() }])), 300);
+}
+window.onPdfList = (json) => {
+  lib.scanning = false;
+  $("libScanning").hidden = true;
+  try { lib.all = JSON.parse(json); } catch { lib.all = []; }
+  lib.all.sort((a, b) => (b.time || 0) - (a.time || 0));
+  renderLib();
+};
+window.onPermissionChanged = (ok) => {
+  $("libPerm").hidden = ok;
+  if (ok) { lib.all = null; ensureScan(true); renderLib(); }
+  else toast("Chưa được cấp quyền — bạn vẫn có thể chọn file thủ công");
+};
+$("btnGrant").onclick = () => Native && Native.requestStorageAccess();
+$("btnRescan").onclick = () => { if (lib.tab !== "all") setTab("all"); ensureScan(true); };
+$("btnPick").onclick = () => (Native ? Native.openFile() : toast("Chỉ hoạt động trong app"));
+
+let libTimer = 0;
+$("libSearch").addEventListener("input", () => { clearTimeout(libTimer); libTimer = setTimeout(renderLib, 120); });
+
+function highlight(name, q) {
+  const frag = document.createDocumentFragment();
+  if (!q) { frag.append(name); return frag; }
+  const f = fold(name), i = f.indexOf(q);
+  if (i < 0) { frag.append(name); return frag; }
+  const m = document.createElement("mark");
+  m.textContent = name.slice(i, i + q.length);
+  frag.append(name.slice(0, i), m, name.slice(i + q.length));
+  return frag;
+}
+
+const LIMIT = 400;
+function renderLib() {
+  if ($("library").hidden) return;
+  const q = fold($("libSearch").value.trim());
+  $("recentCount").textContent = lib.recent.length ? `(${lib.recent.length})` : "";
+  $("allCount").textContent = lib.all ? `(${lib.all.length})` : "";
+  const src = lib.tab === "recent" ? lib.recent : (lib.all || []);
+  const items = q ? src.filter((it) => fold(it.name + " " + (it.folder || "")).includes(q)) : src;
+  const list = $("libList");
+  list.innerHTML = "";
+  const empty = $("libEmpty");
+  if (!items.length) {
+    list.hidden = true;
+    empty.hidden = false;
+    if (q) empty.textContent = "Không có file nào khớp “" + $("libSearch").value.trim() + "”.";
+    else if (lib.tab === "recent") empty.textContent = "Chưa mở file nào. Chuyển sang tab “Tất cả PDF” hoặc chọn file ở nút bên dưới.";
+    else if (lib.scanning) empty.textContent = "";
+    else if (!$("libPerm").hidden) empty.textContent = "";
+    else empty.textContent = "Không tìm thấy file PDF nào trong máy.";
+    return;
+  }
+  list.hidden = false; empty.hidden = true;
+  const frag = document.createDocumentFragment();
+  items.slice(0, LIMIT).forEach((it) => {
+    const row = document.createElement("div");
+    row.className = "libItem";
+    const ico = document.createElement("div"); ico.className = "pdfIco"; ico.textContent = "PDF";
+    const info = document.createElement("div"); info.className = "info";
+    const nm = document.createElement("div"); nm.className = "name"; nm.append(highlight(it.name || "PDF", q));
+    const sub = document.createElement("div"); sub.className = "sub";
+    const parts = [];
+    if (lib.tab === "recent") {
+      parts.push(fmtTime(it.time));
+      const sp = savedPage(it.name);
+      if (sp && sp.page > 1) parts.push(`Trang ${sp.page}/${sp.total}`);
+    }
+    if (it.folder) parts.push(it.folder);
+    if (lib.tab === "all") { parts.push(fmtSize(it.size)); parts.push(fmtTime(it.time)); }
+    else if (it.size > 0) parts.push(fmtSize(it.size));
+    sub.textContent = parts.filter(Boolean).join(" · ");
+    info.append(nm, sub);
+    row.append(ico, info);
+    if (lib.tab === "recent") {
+      const del = document.createElement("button");
+      del.className = "del"; del.title = "Xóa khỏi lịch sử";
+      del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+      del.onclick = (e) => { e.stopPropagation(); removeRecent(it.uri); };
+      row.append(del);
+    }
+    row.onclick = () => openItem(it);
+    frag.append(row);
+  });
+  if (items.length > LIMIT) {
+    const n = document.createElement("div"); n.className = "libNote";
+    n.textContent = `Đang hiện ${LIMIT}/${items.length} file — gõ tên để lọc thêm.`;
+    frag.append(n);
+  }
+  list.append(frag);
+}
+function removeRecent(uri) {
+  if (Native) Native.removeHistory(uri);
+  lib.recent = lib.recent.filter((x) => x.uri !== uri);
+  if (!Native) store.set("devHistory", lib.recent);
+  renderLib();
+}
+function openItem(it) {
+  if (!Native) { loadDocument(it.name, String(Date.now())); return; }
+  if (!Native.openUri(it.uri)) {
+    toast("Không mở được: file đã bị xóa, di chuyển hoặc hết quyền truy cập");
+    if (lib.tab === "recent") removeRecent(it.uri);
+  }
+}
+
+$("btnOpen").onclick = () => ($("library").hidden ? openLibrary() : (pdfDoc ? closeLibrary() : null));
 
 // ---------- Bôi đen -> dịch ----------
 const cache = new Map();
@@ -456,6 +620,7 @@ async function webTranslate(id, text, tl) {
 // ---------- Nút Back của Android ----------
 window.handleBack = () => {
   if (!$("menu").hidden) { $("menu").hidden = true; return true; }
+  if (!$("library").hidden && pdfDoc) { closeLibrary(); return true; }
   if (!bubble.hidden) { hideBubble(); window.getSelection().removeAllRanges(); return true; }
   if (!$("sheet").hidden) { closeSheet(); window.getSelection().removeAllRanges(); return true; }
   if (!$("searchBar").hidden) { closeSearch(); return true; }
@@ -467,4 +632,6 @@ if (Native && Native.hasDocument()) {
   loadDocument(Native.documentName(), String(Date.now()));
 } else if (!Native && new URLSearchParams(location.search).has("test")) {
   loadDocument("test.pdf", "1");
+} else {
+  openLibrary();
 }

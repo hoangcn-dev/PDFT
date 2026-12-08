@@ -7,7 +7,14 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.Manifest;
+import android.content.ContentUris;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.Settings;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -28,11 +35,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +53,9 @@ public class MainActivity extends Activity {
     private static final String HOST = "appassets.local";
     private static final String BASE = "https://" + HOST + "/";
     private static final int REQ_OPEN = 42;
+    private static final int REQ_PERM = 43;
+    private static final int MAX_HISTORY = 100;
+    private boolean waitingPermission = false;
 
     private WebView web;
     private Uri currentUri;
@@ -137,12 +151,173 @@ public class MainActivity extends Activity {
     private void setDocument(Uri u, boolean persistable) {
         currentUri = u;
         currentName = queryName(u);
+        boolean reopenable = "file".equals(u.getScheme());
         if (persistable) {
             try {
                 getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                prefs.edit().putString("lastUri", u.toString()).putString("lastName", currentName).apply();
+                reopenable = true;
             } catch (Exception ignored) {}
         }
+        if (reopenable) prefs.edit().putString("lastUri", u.toString()).putString("lastName", currentName).apply();
+        addHistory(u, currentName);
+    }
+
+    // ---------------- Lịch sử mở ----------------
+
+    private JSONArray readHistory() {
+        try { return new JSONArray(prefs.getString("history", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+
+    private synchronized void addHistory(Uri u, String name) {
+        try {
+            JSONArray old = readHistory();
+            JSONArray n = new JSONArray();
+            JSONObject item = new JSONObject();
+            item.put("uri", u.toString());
+            item.put("name", name);
+            item.put("time", System.currentTimeMillis());
+            if ("file".equals(u.getScheme()) && u.getPath() != null) {
+                File f = new File(u.getPath());
+                item.put("path", f.getAbsolutePath());
+                item.put("folder", folderOf(f));
+                item.put("size", f.length());
+            } else {
+                item.put("size", querySize(u));
+                item.put("folder", "");
+            }
+            n.put(item);
+            for (int i = 0; i < old.length() && n.length() < MAX_HISTORY; i++) {
+                JSONObject o = old.getJSONObject(i);
+                if (!u.toString().equals(o.optString("uri"))) n.put(o);
+            }
+            prefs.edit().putString("history", n.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    private synchronized void removeHistory(String uri) {
+        JSONArray old = readHistory();
+        JSONArray n = new JSONArray();
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject o = old.optJSONObject(i);
+            if (o != null && !uri.equals(o.optString("uri"))) n.put(o);
+        }
+        prefs.edit().putString("history", n.toString()).apply();
+    }
+
+    private long querySize(Uri u) {
+        try (Cursor c = getContentResolver().query(u, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getLong(0);
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private static String folderOf(File f) {
+        String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+        File parent = f.getParentFile();
+        if (parent == null) return "";
+        String p = parent.getAbsolutePath();
+        if (p.startsWith(root)) p = p.substring(root.length());
+        if (p.startsWith("/")) p = p.substring(1);
+        return p.isEmpty() ? "Bộ nhớ trong" : p;
+    }
+
+    // ---------------- Quét PDF trong máy ----------------
+
+    private boolean hasStorageAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStorageAccess() {
+        waitingPermission = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            } catch (Exception e) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            }
+        } else {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_PERM);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERM) notifyPermission();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (waitingPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) notifyPermission();
+    }
+
+    private void notifyPermission() {
+        waitingPermission = false;
+        if (web != null) web.evaluateJavascript("window.onPermissionChanged && window.onPermissionChanged(" + hasStorageAccess() + ")", null);
+    }
+
+    private static void putFile(JSONArray out, Set<String> seen, File f, long modifiedMs) throws Exception {
+        String path = f.getAbsolutePath();
+        if (!seen.add(path)) return;
+        JSONObject o = new JSONObject();
+        o.put("uri", Uri.fromFile(f).toString());
+        o.put("name", f.getName());
+        o.put("path", path);
+        o.put("folder", folderOf(f));
+        o.put("size", f.length());
+        o.put("time", modifiedMs > 0 ? modifiedMs : f.lastModified());
+        out.put(o);
+    }
+
+    private JSONArray scanPdfs() {
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        // 1) MediaStore (nhanh)
+        try {
+            Uri files = MediaStore.Files.getContentUri("external");
+            String[] proj = {MediaStore.Files.FileColumns._ID, MediaStore.Files.FileColumns.DATA,
+                    MediaStore.Files.FileColumns.DATE_MODIFIED};
+            String sel = MediaStore.Files.FileColumns.MIME_TYPE + "=? OR " + MediaStore.Files.FileColumns.DATA + " LIKE ?";
+            try (Cursor c = getContentResolver().query(files, proj, sel, new String[]{"application/pdf", "%.pdf"}, null)) {
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        String data = c.getString(1);
+                        if (data == null) continue;
+                        File f = new File(data);
+                        if (f.isFile() && f.canRead()) putFile(out, seen, f, c.getLong(2) * 1000L);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        // 2) Duyệt thư mục (bắt cả file MediaStore chưa lập chỉ mục)
+        try {
+            File root = Environment.getExternalStorageDirectory();
+            ArrayDeque<File[]> stack = new ArrayDeque<>();
+            ArrayDeque<Integer> depth = new ArrayDeque<>();
+            File[] top = root.listFiles();
+            if (top != null) { stack.push(top); depth.push(0); }
+            int visited = 0;
+            while (!stack.isEmpty() && visited < 200000 && out.length() < 20000) {
+                File[] dir = stack.pop();
+                int d = depth.pop();
+                for (File f : dir) {
+                    visited++;
+                    String n = f.getName();
+                    if (f.isDirectory()) {
+                        if (n.startsWith(".") || (d == 0 && n.equals("Android")) || d >= 10) continue;
+                        File[] kids = f.listFiles();
+                        if (kids != null && kids.length > 0) { stack.push(kids); depth.push(d + 1); }
+                    } else if (n.toLowerCase().endsWith(".pdf")) {
+                        putFile(out, seen, f, 0);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
     }
 
     private void applyRotationLock(boolean lock) {
@@ -350,6 +525,57 @@ public class MainActivity extends Activity {
                 cm.setPrimaryClip(ClipData.newPlainText("text", text));
                 Toast.makeText(MainActivity.this, "Đã sao chép", Toast.LENGTH_SHORT).show();
             });
+        }
+
+        @JavascriptInterface
+        public String getHistory() {
+            return readHistory().toString();
+        }
+
+        @JavascriptInterface
+        public void removeHistory(String uri) {
+            MainActivity.this.removeHistory(uri);
+        }
+
+        @JavascriptInterface
+        public void clearHistory() {
+            prefs.edit().putString("history", "[]").apply();
+        }
+
+        @JavascriptInterface
+        public boolean hasStorageAccess() {
+            return MainActivity.this.hasStorageAccess();
+        }
+
+        @JavascriptInterface
+        public void requestStorageAccess() {
+            main.post(MainActivity.this::requestStorageAccess);
+        }
+
+        @JavascriptInterface
+        public void scanPdfs() {
+            pool.execute(() -> {
+                String json = MainActivity.this.scanPdfs().toString();
+                main.post(() -> web.evaluateJavascript("window.onPdfList(" + JSONObject.quote(json) + ")", null));
+            });
+        }
+
+        /** Mở file từ thư viện / lịch sử. Trả về false nếu không còn đọc được. */
+        @JavascriptInterface
+        public boolean openUri(String uriString) {
+            Uri u = Uri.parse(uriString);
+            try {
+                InputStream in = getContentResolver().openInputStream(u);
+                if (in == null) return false;
+                in.close();
+            } catch (Exception e) {
+                return false;
+            }
+            main.post(() -> {
+                setDocument(u, true);
+                notifyJsLoad();
+            });
+            return true;
         }
 
         @JavascriptInterface

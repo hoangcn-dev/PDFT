@@ -72,14 +72,34 @@
     <div id="viewer" class="pdfViewer"></div>
   </div>
 
-  <div id="empty">
-    <div class="emptyIcon">
-      <svg viewBox="0 0 64 64"><path d="M16 6h24l12 12v38a2 2 0 0 1-2 2H16a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M40 6v12h12"/><path d="M22 44l6-16h3l6 16M24.5 38h9"/></svg>
+  <section id="library" hidden>
+    <div class="libTop">
+      <div class="libSearchBox">
+        <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+        <input id="libSearch" type="search" placeholder="Tìm file PDF theo tên…" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="libTabs">
+        <button data-tab="recent" class="on">Gần đây <span id="recentCount"></span></button>
+        <button data-tab="all">Tất cả PDF <span id="allCount"></span></button>
+      </div>
     </div>
-    <h1>PDF Dịch</h1>
-    <p>Mở file PDF, bôi đen một từ hoặc một đoạn để xem nghĩa ngay.</p>
-    <button id="btnOpenBig">Mở file PDF</button>
-  </div>
+    <div id="libPerm" hidden>
+      <p>Cho phép app đọc bộ nhớ để tự tìm tất cả file PDF trong máy.</p>
+      <button id="btnGrant">Cấp quyền truy cập file</button>
+    </div>
+    <div id="libScanning" hidden><div class="spinner"></div><span>Đang quét file PDF…</span></div>
+    <div id="libList"></div>
+    <div id="libEmpty" hidden></div>
+    <div class="libBottom">
+      <button id="btnPick">
+        <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        Chọn bằng trình quản lý file
+      </button>
+      <button id="btnRescan" title="Quét lại">
+        <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+      </button>
+    </div>
+  </section>
 
   <div id="loading" hidden><div class="spinner"></div><span id="loadingText">Đang mở…</span></div>
 

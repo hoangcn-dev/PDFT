@@ -16,6 +16,7 @@ const settings = {
   lang: store.get("lang", "vi"),
   auto: store.get("auto", true),
   night: store.get("night", false),
+  mode: store.get("mode", "compact"), // "compact" = bong bóng trên chữ, "full" = bảng dưới
 };
 
 // ---------- Viewer ----------
@@ -129,6 +130,8 @@ container.addEventListener("touchstart", (e) => {
     const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
     const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
     pinch = { d0: dist(e.touches), ratio: 1, cx, cy };
+    hideBubble();
+    viewerEl.classList.add("pinching");
     viewerEl.style.transformOrigin = `${cx + container.scrollLeft}px ${cy + container.scrollTop}px`;
   }
 }, { passive: true });
@@ -139,15 +142,21 @@ container.addEventListener("touchmove", (e) => {
     viewerEl.style.transform = `scale(${pinch.ratio})`;
   }
 }, { passive: false });
-container.addEventListener("touchend", (e) => {
+function endPinch(e) {
   if (pinch && e.touches.length < 2) {
     const { ratio, cx, cy } = pinch;
     pinch = null;
+    viewerEl.classList.remove("pinching");
     viewerEl.style.transform = "";
     viewerEl.style.transformOrigin = "";
     if (Math.abs(ratio - 1) > 0.03) zoomBy(ratio, [cx, cy]);
   }
-});
+}
+container.addEventListener("touchend", endPinch);
+container.addEventListener("touchcancel", endPinch);
+// Chặn mọi kiểu zoom của trình duyệt (double-tap, ctrl+wheel) — chỉ zoom bằng 2 ngón
+document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+container.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.1 : 0.9); } }, { passive: false });
 
 // ---------- Trang ----------
 $("pageInput").addEventListener("change", () => {
@@ -203,6 +212,23 @@ $("langSelect").value = settings.lang;
 $("langSelect").onchange = () => { settings.lang = $("langSelect").value; store.set("lang", settings.lang); cache.clear(); if (!$("sheet").hidden && lastText) translate(lastText, true); };
 $("autoTranslate").checked = settings.auto;
 $("autoTranslate").onchange = () => { settings.auto = $("autoTranslate").checked; store.set("auto", settings.auto); };
+$("modeSelect").value = settings.mode;
+$("modeSelect").onchange = () => {
+  settings.mode = $("modeSelect").value; store.set("mode", settings.mode);
+  hideBubble(); closeSheet();
+};
+
+// ---------- Khóa xoay màn hình ----------
+function setRotUI(on) { $("btnRotate").classList.toggle("on", on); $("rotLock").checked = on; }
+let rotLocked = Native ? Native.isRotationLocked() : store.get("rotLock", false);
+setRotUI(rotLocked);
+function toggleRot(on) {
+  rotLocked = on; setRotUI(on);
+  if (Native) Native.setRotationLock(on); else store.set("rotLock", on);
+}
+$("btnRotate").onclick = () => toggleRot(!rotLocked);
+$("rotLock").onchange = () => toggleRot($("rotLock").checked);
+
 $("nightMode").checked = settings.night;
 document.body.classList.toggle("night", settings.night);
 $("nightMode").onchange = () => { settings.night = $("nightMode").checked; store.set("night", settings.night); document.body.classList.toggle("night", settings.night); };
@@ -237,7 +263,7 @@ document.addEventListener("selectionchange", () => {
   clearTimeout(selTimer);
   selTimer = setTimeout(() => {
     const sel = window.getSelection();
-    if (!selectionInViewer(sel)) { $("fabTranslate").hidden = true; return; }
+    if (!selectionInViewer(sel)) { $("fabTranslate").hidden = true; hideBubble(); return; }
     const text = cleanSelection(sel.toString());
     if (!text || !/[\p{L}\p{N}]/u.test(text)) return;
     if (settings.auto) translate(text);
@@ -246,11 +272,27 @@ document.addEventListener("selectionchange", () => {
 });
 $("fabTranslate").onclick = () => { $("fabTranslate").hidden = true; translate($("fabTranslate").dataset.text || ""); };
 
-function translate(text, force = false) {
+let view = "sheet"; // nơi đang hiện kết quả: "sheet" | "bubble"
+function translate(text, force = false, forceFull = false) {
   if (!text) return;
   if (text.length > 4500) text = text.slice(0, 4500);
-  if (text === lastText && !force && !$("sheet").hidden) return;
+  const useBubble = settings.mode === "compact" && !forceFull;
+  if (text === lastText && !force && (useBubble ? !$("bubble").hidden : !$("sheet").hidden)) return;
   lastText = text;
+  view = useBubble ? "bubble" : "sheet";
+  if (useBubble) {
+    $("fabTranslate").hidden = true;
+    closeSheet(true);
+    const key = settings.lang + "|" + text;
+    if (cache.has(key)) { renderBubble(cache.get(key)); return; }
+    showBubble("…", "loading");
+    const id = String(++reqSeq);
+    pending.set(id, key);
+    if (Native) Native.translate(id, text, settings.lang, "");
+    else webTranslate(id, text, settings.lang);
+    return;
+  }
+  hideBubble();
   openSheet();
   $("srcText").textContent = text;
   $("translit").textContent = "";
@@ -276,11 +318,12 @@ window.onTranslated = (id, json) => {
   try { r = JSON.parse(json); } catch { return window.onTranslateError(id, "Lỗi dữ liệu"); }
   if (key) cache.set(key, r);
   if (id !== String(reqSeq)) return; // kết quả cũ
-  render(r);
+  if (view === "bubble") renderBubble(r); else render(r);
 };
 window.onTranslateError = (id, msg) => {
   pending.delete(id);
   if (id !== String(reqSeq)) return;
+  if (view === "bubble") { showBubble(msg, "error"); return; }
   const dst = $("dstText");
   dst.className = "error";
   dst.textContent = msg;
@@ -309,7 +352,68 @@ function render(r) {
 }
 
 function openSheet() { $("sheet").hidden = false; $("fabTranslate").hidden = true; }
-function closeSheet() { $("sheet").hidden = true; lastText = ""; }
+function closeSheet(keepText) { $("sheet").hidden = true; if (!keepText) lastText = ""; }
+
+// ---------- Bong bóng dịch thu gọn (ngay trên phần bôi đen) ----------
+const bubble = $("bubble");
+let bubbleData = null;
+function selectionRect() {
+  const sel = window.getSelection();
+  if (!selectionInViewer(sel)) return null;
+  const rects = [...sel.getRangeAt(0).getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+  if (!rects.length) return null;
+  // Gộp các dòng: lấy biên của toàn vùng, nhưng mũi tên chỉ vào dòng đầu
+  const top = Math.min(...rects.map((r) => r.top));
+  const bottom = Math.max(...rects.map((r) => r.bottom));
+  const left = Math.min(...rects.map((r) => r.left));
+  const right = Math.max(...rects.map((r) => r.right));
+  const first = rects.reduce((a, b) => (b.top < a.top ? b : a));
+  const last = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a));
+  return { top, bottom, left, right, first, last };
+}
+function positionBubble() {
+  if (bubble.hidden) return;
+  const r = selectionRect();
+  if (!r) { hideBubble(); return; }
+  const tb = container.getBoundingClientRect().top;
+  const vw = window.innerWidth, vh = window.innerHeight, m = 8;
+  const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+  let above = r.first.top - bh - 10 >= tb + 4;
+  let anchor = above ? r.first : r.last;
+  let y = above ? anchor.top - bh - 10 : anchor.bottom + 10;
+  if (!above && y + bh > vh - m) { above = true; anchor = r.first; y = Math.max(tb + 4, anchor.top - bh - 10); }
+  const cx = (anchor.left + anchor.right) / 2;
+  let x = Math.min(Math.max(m, cx - bw / 2), vw - bw - m);
+  bubble.style.left = x + "px";
+  bubble.style.top = y + "px";
+  bubble.style.setProperty("--arrow-x", Math.min(Math.max(12, cx - x), bw - 12) + "px");
+  bubble.classList.toggle("above", above);
+  bubble.classList.toggle("below", !above);
+}
+function showBubble(text, cls = "") {
+  $("bubbleText").textContent = text;
+  bubble.className = cls;
+  bubble.hidden = false;
+  positionBubble();
+}
+function renderBubble(r) { bubbleData = r; showBubble(r.text || "(trống)"); }
+function hideBubble() { bubble.hidden = true; bubbleData = null; if (view === "bubble") lastText = ""; }
+// Chạm vào bong bóng -> mở bảng đầy đủ (có nghĩa từ điển, sao chép)
+bubble.addEventListener("click", () => {
+  const t = lastText, data = bubbleData;
+  hideBubble();
+  if (!t) return;
+  view = "sheet"; lastText = t; openSheet();
+  $("srcText").textContent = t; $("translit").textContent = ""; $("dict").innerHTML = ""; $("engine").textContent = "";
+  $("langTag").textContent = "→ " + (LANG_NAMES[settings.lang] || settings.lang);
+  if (data) render(data); else translate(t, true, true);
+});
+bubble.addEventListener("touchstart", (e) => e.stopPropagation(), { passive: true });
+let bubbleRaf = 0;
+const queuePosition = () => { if (!bubble.hidden && !bubbleRaf) bubbleRaf = requestAnimationFrame(() => { bubbleRaf = 0; positionBubble(); }); };
+container.addEventListener("scroll", queuePosition, { passive: true });
+window.addEventListener("resize", queuePosition);
+eventBus.on("scalechanging", () => setTimeout(positionBubble, 60));
 $("btnSheetClose").onclick = () => { closeSheet(); window.getSelection().removeAllRanges(); };
 $("btnCopy").onclick = () => {
   const t = $("dstText").textContent;
@@ -352,6 +456,7 @@ async function webTranslate(id, text, tl) {
 // ---------- Nút Back của Android ----------
 window.handleBack = () => {
   if (!$("menu").hidden) { $("menu").hidden = true; return true; }
+  if (!bubble.hidden) { hideBubble(); window.getSelection().removeAllRanges(); return true; }
   if (!$("sheet").hidden) { closeSheet(); window.getSelection().removeAllRanges(); return true; }
   if (!$("searchBar").hidden) { closeSearch(); return true; }
   return false;

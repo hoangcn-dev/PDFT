@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.net.Uri;
@@ -55,6 +56,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("pdfdich", MODE_PRIVATE);
+
+        applyRotationLock(prefs.getBoolean("rotLock", false));
 
         web = new WebView(this);
         setContentView(web);
@@ -140,6 +143,11 @@ public class MainActivity extends Activity {
                 prefs.edit().putString("lastUri", u.toString()).putString("lastName", currentName).apply();
             } catch (Exception ignored) {}
         }
+    }
+
+    private void applyRotationLock(boolean lock) {
+        setRequestedOrientation(lock ? ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                : ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
     }
 
     private void notifyJsLoad() {
@@ -341,6 +349,20 @@ public class MainActivity extends Activity {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cm.setPrimaryClip(ClipData.newPlainText("text", text));
                 Toast.makeText(MainActivity.this, "Đã sao chép", Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        @JavascriptInterface
+        public boolean isRotationLocked() {
+            return prefs.getBoolean("rotLock", false);
+        }
+
+        @JavascriptInterface
+        public void setRotationLock(final boolean lock) {
+            prefs.edit().putBoolean("rotLock", lock).apply();
+            main.post(() -> {
+                applyRotationLock(lock);
+                Toast.makeText(MainActivity.this, lock ? "Đã khóa xoay màn hình" : "Đã mở khóa xoay", Toast.LENGTH_SHORT).show();
             });
         }
 

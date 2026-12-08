@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>PDF Dịch</title>
+<link rel="stylesheet" href="pdfjs/pdf_viewer.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="toolbar">
+    <button class="icon" id="btnOpen" title="Mở file">
+      <svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    </button>
+    <div id="title">PDF Dịch</div>
+    <div id="pageBox"><input id="pageInput" type="number" inputmode="numeric" min="1" value="1"><span id="pageCount">/ 0</span></div>
+    <button class="icon" id="btnSearch" title="Tìm kiếm">
+      <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+    </button>
+    <button class="icon" id="btnMenu" title="Cài đặt">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6" class="fill"/><circle cx="12" cy="12" r="1.6" class="fill"/><circle cx="12" cy="19" r="1.6" class="fill"/></svg>
+    </button>
+  </header>
+
+  <div id="searchBar" hidden>
+    <input id="searchInput" type="search" placeholder="Tìm trong tài liệu…" enterkeyhint="search" autocomplete="off">
+    <span id="searchCount"></span>
+    <button class="icon" id="searchPrev" title="Trước"><svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg></button>
+    <button class="icon" id="searchNext" title="Sau"><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button class="icon" id="searchClose" title="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+
+  <div id="menu" hidden>
+    <label class="row">Dịch sang
+      <select id="langSelect">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="zh-CN">中文 (简体)</option>
+        <option value="zh-TW">中文 (繁體)</option>
+        <option value="ja">日本語</option>
+        <option value="ko">한국어</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="ru">Русский</option>
+        <option value="es">Español</option>
+        <option value="th">ไทย</option>
+        <option value="id">Bahasa Indonesia</option>
+      </select>
+    </label>
+    <label class="row switch">Tự động dịch khi bôi đen <input type="checkbox" id="autoTranslate" checked><i></i></label>
+    <label class="row switch">Chế độ đọc ban đêm <input type="checkbox" id="nightMode"><i></i></label>
+    <div class="row zoomRow">
+      <span>Thu phóng</span>
+      <button id="zoomOut">−</button>
+      <button id="zoomFit">Vừa khung</button>
+      <button id="zoomIn">+</button>
+    </div>
+  </div>
+
+  <div id="viewerContainer" tabindex="0">
+    <div id="viewer" class="pdfViewer"></div>
+  </div>
+
+  <div id="empty">
+    <div class="emptyIcon">
+      <svg viewBox="0 0 64 64"><path d="M16 6h24l12 12v38a2 2 0 0 1-2 2H16a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M40 6v12h12"/><path d="M22 44l6-16h3l6 16M24.5 38h9"/></svg>
+    </div>
+    <h1>PDF Dịch</h1>
+    <p>Mở file PDF, bôi đen một từ hoặc một đoạn để xem nghĩa ngay.</p>
+    <button id="btnOpenBig">Mở file PDF</button>
+  </div>
+
+  <div id="loading" hidden><div class="spinner"></div><span id="loadingText">Đang mở…</span></div>
+
+  <section id="sheet" hidden>
+    <div class="grip"></div>
+    <div class="sheetHead">
+      <span id="langTag" class="tag"></span>
+      <div class="sheetBtns">
+        <button class="icon small" id="btnCopy" title="Sao chép bản dịch"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg></button>
+        <button class="icon small" id="btnSheetClose" title="Đóng"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+    </div>
+    <div class="sheetBody">
+      <div id="srcText"></div>
+      <div id="translit"></div>
+      <div id="dstText"></div>
+      <div id="dict"></div>
+      <div id="engine"></div>
+    </div>
+  </section>
+
+  <button id="fabTranslate" hidden>Dịch</button>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.pdfdich.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.pdfdich.app'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Ký bằng debug key để APK release cài được ngay (dùng cá nhân)
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ['mjs', 'bcmap', 'pfb', 'ttf'] }
+}

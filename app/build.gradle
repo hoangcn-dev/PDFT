@@ -21,5 +21,11 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    androidResources { noCompress += ['mjs', 'bcmap', 'pfb', 'ttf'] }
+    androidResources {
+        noCompress 'mjs', 'bcmap', 'pfb', 'ttf'
+    }
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
 }

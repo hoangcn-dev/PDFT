@@ -542,10 +542,16 @@ function positionBubble() {
   const tb = container.getBoundingClientRect().top;
   const vw = window.innerWidth, vh = window.innerHeight, m = 8;
   const bw = bubble.offsetWidth, bh = bubble.offsetHeight;
-  let above = r.first.top - bh - 10 >= tb + 4;
-  let anchor = above ? r.first : r.last;
-  let y = above ? anchor.top - bh - 10 : anchor.bottom + 10;
-  if (!above && y + bh > vh - m) { above = true; anchor = r.first; y = Math.max(tb + 4, anchor.top - bh - 10); }
+  // Mặc định hiện DƯỚI vùng bôi đen (thanh Copy/Chia sẻ của Android nằm phía trên).
+  // Chừa ~26px cho hai núm kéo chọn của Android.
+  const GAP = 26;
+  let above = false;
+  let anchor = r.last;
+  let y = anchor.bottom + GAP;
+  if (y + bh > vh - m) { // không đủ chỗ phía dưới -> đưa lên trên
+    above = true; anchor = r.first;
+    y = Math.max(tb + 4, anchor.top - bh - 10);
+  }
   const cx = (anchor.left + anchor.right) / 2;
   let x = Math.min(Math.max(m, cx - bw / 2), vw - bw - m);
   bubble.style.left = x + "px";
